@@ -20,3 +20,5 @@ The first run trains the packet model and saves `model.pkl`. The page has three 
 1. **Encrypt a message:** make a quantum key, encrypt, then decrypt with the key.
 2. **Check one packet:** enter packet values, get normal (green) or the attack type (red).
 3. **Upload a CSV:** check a whole log file, or tick the box to use `packets.csv`.
+
+Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf)
