@@ -6,7 +6,7 @@ Quantum + AI network security, a university project in three Python files:
 | --- | --- |
 | `quantum_crypto.py` | Quantum random key (8 qubits + Hadamard) and one-time pad encrypt / decrypt. See [README_QUANTUM.md](README_QUANTUM.md) |
 | `packet_ml.py` | Classifies packets as normal, dos, port_scan or brute_force. See [README_ML.md](README_ML.md) |
-| `app.py` | Web page that shows both parts (plain version; the final front end comes later) |
+| `app.py` | QLOG Network Lab, the Streamlit front end for both parts (dark theme in `.streamlit/config.toml`) |
 
 ## Run
 
@@ -15,10 +15,12 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The first run trains the packet model and saves `model.pkl`. The page has three tabs:
+Open http://localhost:8501. The first run trains the packet model and saves `model.pkl`. The app has three tabs:
 
-1. **Encrypt a message:** make a quantum key, encrypt, then decrypt with the key.
-2. **Check one packet:** enter packet values, get normal (green) or the attack type (red).
-3. **Upload a CSV:** check a whole log file, or tick the box to use `packets.csv`.
+1. **MESSAGE LAB:** press **Use demo message** (or type one), **Encrypt**, then **Decrypt**. The three stages show the original message, the ciphertext with its one-time key, and the recovered message. The expander under them lists the measured qubit bits behind each key byte.
+2. **PACKET CHECK:** load the **Web request** or **Traffic burst** preset (or enter values) and press **Check packet**. The result panel shows the exact class `predict_packet()` returned: CLEAR for normal, FLAGGED in amber for an attack.
+3. **CSV CAPTURE:** upload a CSV or pick **Synthetic sample** (`packets.csv`). You get Total / Normal / Flagged counts, a chart of predictions by class, a filterable table and a CSV download. A time-range filter appears when the file has a `timestamp` (or `time`, `datetime`, `date`, `ts`) column.
 
-Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf)
+The app only encrypts messages and analyzes packets offline. It does not enforce firewall rules, monitor live traffic or read OS telemetry.
+
+Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf) (shows the earlier plain layout; same features).
