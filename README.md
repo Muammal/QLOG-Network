@@ -25,4 +25,4 @@ The app only encrypts messages and analyzes packets offline. It does not enforce
 
 Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf) (shows the earlier plain layout; same features).
 
-Short project explanation in Arabic (4 pages), with screenshots of the new layout: [docs/QLOG_Project_Guide_AR.pdf](docs/QLOG_Project_Guide_AR.pdf).
+Simple 4-page explanation of the project in Arabic, with screenshots and likely committee questions: [docs/QLOG_Project_Guide_AR.pdf](docs/QLOG_Project_Guide_AR.pdf).
