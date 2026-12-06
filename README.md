@@ -24,3 +24,5 @@ Open http://localhost:8501. The first run trains the packet model and saves `mod
 The app only encrypts messages and analyzes packets offline. It does not enforce firewall rules, monitor live traffic or read OS telemetry.
 
 Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf) (shows the earlier plain layout; same features).
+
+Full project explanation in Arabic, with screenshots of the new layout: [docs/QLOG_Project_Guide_AR.pdf](docs/QLOG_Project_Guide_AR.pdf).
