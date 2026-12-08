@@ -28,6 +28,6 @@ The **attack map** replays every flagged packet as a route from a city to the ta
 
 The app only encrypts messages and analyzes packets offline. It does not enforce firewall rules, monitor live traffic or read OS telemetry.
 
-Step-by-step guide with screenshots: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf) (shows the earlier plain layout and the first model's numbers).
+Step-by-step guide with screenshots of every tab and the attack map: [docs/QLOG_How_To_Use.pdf](docs/QLOG_How_To_Use.pdf) (7 pages, English).
 
-Simple 4-page explanation of the project in Arabic, with screenshots and likely committee questions: [docs/QLOG_Project_Guide_AR.pdf](docs/QLOG_Project_Guide_AR.pdf).
+Simple 5-page explanation of the project in Arabic, with screenshots and likely committee questions: [docs/QLOG_Project_Guide_AR.pdf](docs/QLOG_Project_Guide_AR.pdf).
