@@ -27,13 +27,18 @@ try:
     from packet_ml import (FEATURES, MODEL_FILE, PROTOCOLS, analyze_log, load_model,
                            predict_packet, predict_packet_proba)
     from make_dataset import DATASET_FILE, make_dataset
+    import attack_map
     ML_ERROR = None
 except Exception as error:  # usually: scikit-learn or pandas is missing
     ML_ERROR = f"{type(error).__name__}: {error}"
 
-NAVY, PANEL, LINE = "#0B1220", "#131E30", "#263752"
-CYAN, VIOLET, AMBER = "#50D5F2", "#A78BFA", "#FFB65C"
-TEXT, MUTED = "#E8EEF8", "#A9B7CC"
+NAVY, PANEL, STRIP, RAISED = "#0B1220", "#131E30", "#0F1828", "#1A2436"
+LINE = "#223049"                      # chart grid and axis lines
+HAIR = "rgba(236,240,246,.08)"        # panel and box borders
+CYAN, VIOLET, AMBER = "#50D5F2", "#A78BFA", "#FFB65C"  # normal, encryption, flagged
+TEXT, MUTED, FAINT = "#ECF0F6", "#A6AEBD", "#7C8598"   # primary, secondary, muted text
+MONO = '"Cascadia Mono", Consolas, ui-monospace, monospace'
+EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 DEMO_MESSAGE = "Hello, QLOG!"
 TIME_COLUMNS = ("timestamp", "time", "datetime", "date", "ts")
@@ -57,87 +62,69 @@ CLASSIFIER_NAMES = {"RandomForestClassifier": "Random Forest",
 def setup_page():
     st.set_page_config(page_title="QLOG Network Lab", layout="wide")
     st.html(f"""<style>
-    .stApp {{ background: radial-gradient(1100px 420px at 50% -8%, rgba(80,213,242,.07), transparent 65%), {NAVY}; }}
-    .block-container {{ padding-top: 3.2rem; padding-bottom: 2rem; max-width: 1600px; }}
-    h1, h2, h3 {{ letter-spacing: 0; }}
-    /* bordered panels with small corner ticks, as on a console */
+    .stApp {{ background: {NAVY}; }}
+    header[data-testid="stHeader"] {{ background: transparent; }}
+    .block-container {{ padding-top: 48px; padding-bottom: 32px; max-width: 1600px; }}
+    /* panels: one surface step above the page and a hairline, nothing else */
     div[class*="st-key-panel_"], div[class*="st-key-cipher_"] {{
-        background: {PANEL}; border-radius: 8px; position: relative; }}
-    div[class*="st-key-panel_"]::before, div[class*="st-key-cipher_"]::before,
-    div[class*="st-key-panel_"]::after, div[class*="st-key-cipher_"]::after {{
-        content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; opacity: .75; }}
-    div[class*="st-key-panel_"]::before, div[class*="st-key-cipher_"]::before {{
-        top: -1px; left: -1px; border-top: 2px solid {CYAN}; border-left: 2px solid {CYAN}; border-top-left-radius: 8px; }}
-    div[class*="st-key-panel_"]::after, div[class*="st-key-cipher_"]::after {{
-        bottom: -1px; right: -1px; border-bottom: 2px solid {CYAN}; border-right: 2px solid {CYAN}; border-bottom-right-radius: 8px; }}
-    div[class*="st-key-cipher_"]::before, div[class*="st-key-cipher_"]::after {{ border-color: {VIOLET}; }}
-    /* panel title strip: spans the panel's full width, like a console header */
-    .qlog-title {{ display: flex; justify-content: space-between; align-items: center; gap: 12px;
-        margin: -17px -17px 4px; padding: 10px 17px; background: #0F1828;
-        border-bottom: 1px solid {LINE}; border-radius: 8px 8px 0 0;
-        font-size: .82rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: {TEXT}; }}
-    .qlog-title b {{ color: {CYAN}; margin-right: 8px; }}
-    .qlog-title .meta {{ color: {MUTED}; font-weight: 600; letter-spacing: .04em; text-transform: none; }}
-    .qlog-title.violet, .qlog-title.violet b {{ color: {VIOLET}; }}
-    .qlog-title.violet {{ background: rgba(167,139,250,.08); border-bottom-color: rgba(167,139,250,.35); }}
-    div[class*="st-key-cipher_"] {{
-        border: 1px solid rgba(167,139,250,.6) !important;
-        box-shadow: 0 0 0 1px rgba(167,139,250,.18), 0 0 26px rgba(167,139,250,.20); }}
-    /* tabs */
-    button[data-baseweb="tab"] p {{ font-size: 1.05rem; font-weight: 600; letter-spacing: .08em; }}
-    /* cyan primary buttons need dark text to stay readable */
-    button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primary"] * ,
-    button[data-testid="stBaseButton-primaryFormSubmit"], button[data-testid="stBaseButton-primaryFormSubmit"] * {{
-        color: {NAVY} !important; font-weight: 700; }}
-    .qlog-head {{ display: flex; justify-content: space-between; align-items: center;
-        gap: 24px; flex-wrap: wrap; background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px;
-        padding: 14px 20px; margin-bottom: 4px; }}
-    .qlog-brand {{ font-size: 1.55rem; font-weight: 800; color: {TEXT}; line-height: 1.1;
-        letter-spacing: .06em; text-transform: uppercase; }}
-    .qlog-brand span {{ color: {CYAN}; }}
-    .qlog-brand em {{ font-style: normal; color: {LINE}; margin: 0 12px; font-weight: 400; }}
-    .qlog-brand small {{ font-size: 1rem; color: {CYAN}; font-weight: 600; letter-spacing: .1em; opacity: .85; }}
-    .qlog-sub {{ color: {MUTED}; font-size: .95rem; margin-top: 4px; }}
-    .qlog-chips {{ display: flex; gap: 10px; flex-wrap: wrap; }}
-    .qlog-chip {{ border: 1px solid {LINE}; background: {PANEL}; border-radius: 999px;
-        padding: 6px 14px; font-size: .85rem; color: {TEXT}; white-space: nowrap; }}
-    .qlog-chip i {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-        margin-right: 8px; vertical-align: middle; font-style: normal; }}
-    .qlog-label {{ font-size: .82rem; font-weight: 700; letter-spacing: .1em;
-        text-transform: uppercase; color: {MUTED}; margin-bottom: 8px; }}
-    .qlog-label b {{ color: {CYAN}; margin-right: 6px; }}
-    .qlog-label.violet, .qlog-label.violet b {{ color: {VIOLET}; }}
-    .qlog-mono {{ font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; }}
-    .qlog-box {{ font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-size: 1.05rem;
-        background: {NAVY}; border: 1px solid {LINE}; border-radius: 8px; padding: 12px 14px;
-        word-break: break-all; color: {TEXT}; min-height: 3.2rem; }}
-    .qlog-box.violet {{ border-color: rgba(167,139,250,.55); color: #D9CCFF; }}
-    .qlog-empty {{ color: {MUTED}; font-size: 1rem; padding: 18px 4px; }}
-    .qlog-arrow {{ color: {MUTED}; font-size: 2rem; text-align: center; padding-top: 5.5rem; }}
-    .qlog-reveal {{ animation: qlogReveal .35s ease-out both; }}
-    @keyframes qlogReveal {{ from {{ opacity: 0; transform: translateY(6px); }} to {{ opacity: 1; transform: none; }} }}
+        background: {PANEL}; border-radius: 12px; border-color: {HAIR} !important; }}
+    div[class*="st-key-cipher_"] {{ border-color: rgba(167,139,250,.4) !important; }}
+    /* title strip across the top of a panel (17px is Streamlit's own panel padding) */
+    .qlog-title {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+        margin: -17px -17px 4px; padding: 12px 17px; background: {STRIP};
+        border-bottom: 1px solid {HAIR}; border-radius: 12px 12px 0 0;
+        font-size: .9rem; font-weight: 600; color: {TEXT}; }}
+    .qlog-title b {{ font-family: {MONO}; font-weight: 400; color: {FAINT}; margin-right: 8px; }}
+    .qlog-title .meta {{ font-size: .8rem; font-weight: 400; color: {FAINT}; }}
+    .qlog-title.violet {{ color: {VIOLET}; background: rgba(167,139,250,.06);
+        border-bottom-color: rgba(167,139,250,.24); }}
+    /* tabs: names, not shouting */
+    button[data-baseweb="tab"] p {{ font-size: 1rem; font-weight: 500; }}
+    /* primary action: off-white with dark text; the hues stay for meaning */
+    button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primaryFormSubmit"] {{
+        background: {TEXT} !important; border-color: {TEXT} !important;
+        transition: background-color .15s {EASE}, transform .12s {EASE}; }}
+    button[data-testid="stBaseButton-primary"]:hover, button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+        background: #FFFFFF !important; border-color: #FFFFFF !important; }}
+    button[data-testid="stBaseButton-primary"]:active, button[data-testid="stBaseButton-primaryFormSubmit"]:active {{
+        transform: scale(.98); }}
+    button[data-testid="stBaseButton-primary"] *, button[data-testid="stBaseButton-primaryFormSubmit"] * {{
+        color: {NAVY} !important; font-weight: 600; }}
+    .qlog-head {{ display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
+        flex-wrap: wrap; padding-bottom: 16px; margin-bottom: 4px; border-bottom: 1px solid {HAIR}; }}
+    .qlog-brand {{ font-size: 1.6rem; font-weight: 600; color: {TEXT}; line-height: 1.15; }}
+    .qlog-sub {{ color: {MUTED}; font-size: 1rem; margin-top: 4px; }}
+    .qlog-status {{ display: flex; gap: 24px; flex-wrap: wrap; font-size: .85rem; color: {MUTED}; }}
+    .qlog-status i {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+        margin-right: 8px; vertical-align: 1px; }}
+    .qlog-label {{ font-size: .85rem; font-weight: 500; color: {MUTED}; margin-bottom: 8px; }}
+    .qlog-mono {{ font-family: {MONO}; font-variant-numeric: tabular-nums; }}
+    .qlog-box {{ font-family: {MONO}; font-size: 1.05rem; background: {NAVY}; border: 1px solid {HAIR};
+        border-radius: 8px; padding: 12px 16px; word-break: break-all; color: {TEXT}; min-height: 52px; }}
+    .qlog-box.violet {{ border-color: rgba(167,139,250,.35); color: #D9CCFF; }}
+    .qlog-empty {{ color: {MUTED}; font-size: 1rem; padding: 16px 0; }}
+    .qlog-arrow {{ color: {FAINT}; font-size: 1.6rem; text-align: center; padding-top: 88px; }}
+    .qlog-reveal {{ animation: qlogReveal .3s {EASE} both; }}
+    @keyframes qlogReveal {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: none; }} }}
     @media (prefers-reduced-motion: reduce) {{ .qlog-reveal {{ animation: none; }} }}
-    .qlog-verdict {{ border-radius: 10px; padding: 22px 24px; border: 1px solid {LINE}; background: {NAVY}; }}
-    .qlog-verdict .tag {{ font-size: .9rem; font-weight: 700; letter-spacing: .12em; }}
-    .qlog-verdict .big {{ font-size: 3rem; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; }}
-    .qlog-verdict.ok {{ border-color: rgba(80,213,242,.55); }}
+    .qlog-verdict {{ border-radius: 8px; padding: 20px 24px; border: 1px solid {HAIR}; background: {NAVY}; }}
+    .qlog-verdict .tag {{ font-size: .95rem; font-weight: 500; }}
+    .qlog-verdict .big {{ font-family: {MONO}; font-size: 2.8rem; font-weight: 500; line-height: 1.1; margin: 8px 0; }}
+    .qlog-verdict.ok {{ border-color: rgba(80,213,242,.4); }}
     .qlog-verdict.ok .tag, .qlog-verdict.ok .big {{ color: {CYAN}; }}
-    .qlog-verdict.flag {{ border-color: rgba(255,182,92,.7); background: rgba(255,182,92,.07); }}
+    .qlog-verdict.flag {{ border-color: rgba(255,182,92,.5); background: rgba(255,182,92,.06); }}
     .qlog-verdict.flag .tag, .qlog-verdict.flag .big {{ color: {AMBER}; }}
-    .qlog-kv {{ margin: 0; padding: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 22px; font-size: 1rem; }}
+    .qlog-kv {{ margin: 0; padding: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; }}
     .qlog-kv dt {{ color: {MUTED}; }}
-    .qlog-kv dd {{ margin: 0; font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; color: {TEXT}; }}
-    .qlog-metric {{ background: {PANEL}; border: 1px solid {LINE}; border-top: 3px solid var(--accent);
-        border-radius: 8px; padding: 14px 20px 16px; }}
-    .qlog-metric .share {{ margin-top: 10px; height: 6px; background: {NAVY}; border-radius: 3px; overflow: hidden; }}
-    .qlog-metric .share div {{ height: 100%; background: var(--accent); border-radius: 3px; }}
-    .qlog-metric .name {{ color: {MUTED}; font-size: .85rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }}
-    .qlog-metric .value {{ font-size: 3rem; font-weight: 700; line-height: 1.15;
+    .qlog-kv dd {{ margin: 0; font-family: {MONO}; color: {TEXT}; }}
+    .qlog-metric {{ background: {PANEL}; border: 1px solid {HAIR}; border-radius: 12px; padding: 16px 20px; }}
+    .qlog-metric .name {{ color: {MUTED}; font-size: .9rem; font-weight: 500; }}
+    .qlog-metric .value {{ font-size: 2.6rem; font-weight: 500; line-height: 1.2; margin: 4px 0;
         font-variant-numeric: tabular-nums; }}
-    .qlog-metric .note {{ color: {MUTED}; font-size: .9rem; }}
+    .qlog-metric .note {{ color: {FAINT}; font-size: .85rem; }}
     .qlog-note {{ color: {MUTED}; font-size: .9rem; }}
-    .qlog-sample {{ display: inline-block; border: 1px solid rgba(167,139,250,.55); color: #D9CCFF;
-        border-radius: 6px; padding: 3px 10px; font-size: .85rem; font-weight: 600; letter-spacing: .06em; }}
+    .qlog-sample {{ display: inline-block; border: 1px solid rgba(167,139,250,.35); color: #D9CCFF;
+        border-radius: 6px; padding: 2px 8px; font-size: .85rem; font-weight: 500; margin-right: 8px; }}
     </style>""")
 
 
@@ -166,17 +153,17 @@ def classifier_name(version=None):
 
 def header():
     if CRYPTO_ERROR:
-        crypto = f'<i style="background:{AMBER}"></i>Crypto backend unavailable'
+        crypto = f'<span><i style="background:{AMBER}"></i>Crypto backend unavailable</span>'
     else:
-        crypto = f'<i style="background:{VIOLET}"></i>Qiskit {qiskit.__version__} · local simulator'
+        crypto = f'<span><i style="background:{VIOLET}"></i>Qiskit {qiskit.__version__}, local simulator</span>'
     if ML_ERROR:
-        ml = f'<i style="background:{AMBER}"></i>Classifier unavailable'
+        ml = f'<span><i style="background:{AMBER}"></i>Classifier unavailable</span>'
     else:
-        ml = f'<i style="background:{CYAN}"></i>{classifier_name(model_version())} classifier · model.pkl'
+        ml = f'<span><i style="background:{CYAN}"></i>{classifier_name(model_version())} classifier</span>'
     st.html(f"""<div class="qlog-head">
-      <div><div class="qlog-brand">QLOG <span>Network Lab</span><em>|</em><small>Security demo</small></div>
-      <div class="qlog-sub">Quantum one-time pad encryption and ML packet analysis</div></div>
-      <div class="qlog-chips"><div class="qlog-chip">{crypto}</div><div class="qlog-chip">{ml}</div></div>
+      <div><div class="qlog-brand">QLOG Network Lab</div>
+      <div class="qlog-sub">Encrypt a message with a quantum key, then check packets and capture files for attacks</div></div>
+      <div class="qlog-status">{crypto}{ml}</div>
     </div>""")
 
 
@@ -250,8 +237,8 @@ def tab_message_lab():
                         f"load ({html.escape(CRYPTO_ERROR)}). Install the requirements to encrypt live. "
                         f"A worked example is shown instead.</div>")
             else:
-                st.html("<div class='qlog-note'>8 qubits, a Hadamard gate on each, measured once per "
-                        "byte. The key is XORed with the message: a one-time pad.</div>")
+                st.html("<div class='qlog-note'>Eight qubits go through a Hadamard gate and are measured "
+                        "once per byte of the message. The key is XORed with the message, a one-time pad.</div>")
 
     crypto = worked_example() if CRYPTO_ERROR else st.session_state.get("crypto")
     error = st.session_state.get("crypto_error")
@@ -268,16 +255,16 @@ def tab_message_lab():
             if crypto:
                 st.html(f"<div class='qlog-box qlog-reveal'>{html.escape(crypto['message'])}</div>")
             else:
-                st.html("<div class='qlog-empty'>Waiting for a message.</div>")
+                st.html("<div class='qlog-empty'>Waiting for a message</div>")
         ar1.html("<div class='qlog-arrow'>→</div>")
         with s2, st.container(border=True, key="cipher_stage"):
             label("Ciphertext", step="2", violet=True)
             if crypto:
                 st.html(f"<div class='qlog-box violet qlog-reveal'>{crypto['cipher']}</div>")
-                st.html(f"<div class='qlog-label' style='margin-top:12px'>One-time key (secret)</div>"
+                st.html(f"<div class='qlog-label' style='margin-top:12px'>One-time key, kept secret</div>"
                         f"<div class='qlog-box qlog-reveal' style='font-size:.95rem'>{crypto['key']}</div>")
             else:
-                st.html("<div class='qlog-empty'>Press Encrypt to make a quantum key.</div>")
+                st.html("<div class='qlog-empty'>Press Encrypt to make a quantum key</div>")
         ar2.html("<div class='qlog-arrow'>→</div>")
         with s3, panel("stage_recovered"):
             label("Recovered message", step="3")
@@ -290,9 +277,9 @@ def tab_message_lab():
                 match = recovered == crypto["message"]
                 st.html(f"<div class='qlog-box qlog-reveal'>{html.escape(recovered)}</div>"
                         f"<div class='qlog-note qlog-reveal' style='margin-top:10px;color:{CYAN if match else AMBER}'>"
-                        f"{'Match: identical to the original.' if match else 'Mismatch with the original.'}</div>")
+                        f"{'Matches the original' if match else 'Does not match the original'}</div>")
             else:
-                st.html("<div class='qlog-empty'>Decrypt with the same key to get the text back.</div>")
+                st.html("<div class='qlog-empty'>Decrypt with the same key to get the text back</div>")
             st.button("Decrypt", on_click=run_decrypt, width="stretch",
                       disabled=not crypto or bool(crypto.get("example")))
 
@@ -318,10 +305,10 @@ def confidence_rows(proba, chosen):
     """One bar per class, largest first: how many of the trees voted for it."""
     rows = []
     for name, share in sorted(proba.items(), key=lambda item: -item[1]):
-        color = (CYAN if name == "normal" else AMBER) if name == chosen else MUTED
+        color = (CYAN if name == "normal" else AMBER) if name == chosen else FAINT
         rows.append(f"""<div style="display:grid;grid-template-columns:9.5rem 1fr 3.4rem;gap:10px;
             align-items:center;margin:4px 0"><span class="qlog-mono" style="color:{color}">{html.escape(name)}</span>
-            <div style="background:{NAVY};border:1px solid {LINE};border-radius:4px;height:12px">
+            <div style="background:{NAVY};border:1px solid {HAIR};border-radius:4px;height:12px">
             <div style="width:{share:.0%};height:100%;background:{color};border-radius:3px"></div></div>
             <span class="qlog-mono" style="text-align:right;color:{color}">{share:.0%}</span></div>""")
     return "".join(rows)
@@ -348,7 +335,7 @@ def tab_packet_check():
     with left, panel("packet_form"):
         label("Packet values", meta="predict_packet() inputs")
         st.html("<div class='qlog-note' style='margin-bottom:4px'>Start from a preset, one for each "
-                "class, or type your own values.</div>")
+                "class, or type your own values</div>")
         buttons = st.columns(2) + st.columns(2)
         for column, name in zip(buttons, PRESETS):
             column.button(name, on_click=apply_preset, args=(name,), width="stretch")
@@ -386,7 +373,7 @@ def tab_packet_check():
         else:
             flagged = result["label"] != "normal"
             kind = "flag" if flagged else "ok"
-            tag = "FLAGGED · possible attack" if flagged else "CLEAR · normal traffic"
+            tag = "Flagged, possible attack" if flagged else "Clear, normal traffic"
             v = result["values"]
             rows = "".join(f"<dt>{name}</dt><dd>{html.escape(str(v[key]))}</dd>" for name, key in [
                 ("Packet size", "packet_size"), ("Protocol", "protocol"), ("Source port", "src_port"),
@@ -394,14 +381,15 @@ def tab_packet_check():
                 ("Duration (ms)", "duration_ms"), ("SYN flag", "syn_flag")])
             rows = rows.replace("<dt>SYN flag</dt><dd>1</dd>", "<dt>SYN flag</dt><dd>1 (set)</dd>")
             rows = rows.replace("<dt>SYN flag</dt><dd>0</dd>", "<dt>SYN flag</dt><dd>0 (not set)</dd>")
-            source = f" · preset: {result['preset']}" if result["preset"] else " · your own values"
+            source = (f"Values from the {result['preset']} preset" if result["preset"]
+                      else "Your own values")
             note = CLASS_NOTES.get(result["label"], "")
             st.html(f"""<div class="qlog-verdict {kind} qlog-reveal">
                 <div class="tag">{tag}</div>
                 <div class="big qlog-mono">{html.escape(result['label'])}</div>
-                <div class="qlog-note">{html.escape(note)}{' · ' if note else ''}predict_packet() returned
-                <span class="qlog-mono">"{html.escape(result['label'])}"</span>
-                · {classifier_name(model_version())} classifier{html.escape(source)}</div></div>
+                <div class="qlog-note">{html.escape(note.capitalize())}{'. ' if note else ''}{html.escape(source)}.
+                <span class="qlog-mono">predict_packet()</span> returned
+                <span class="qlog-mono">"{html.escape(result['label'])}"</span>.</div></div>
                 <div class="qlog-reveal" style="margin-top:18px">
                 <div class="qlog-label">Model confidence</div>
                 {confidence_rows(result.get('proba') or {result['label']: 1.0}, result['label'])}
@@ -442,41 +430,50 @@ def find_time_column(df):
     return None, None
 
 
-def metric_card(column, name, value, note, color, total=None):
-    """A big number; with total, a bar shows its share of all packets."""
-    share = ""
-    if total:
-        share = f'<div class="share"><div style="width:{value / total:.1%}"></div></div>'
-        note = f"{note} · {value / total:.1%}"
-    column.html(f"""<div class="qlog-metric qlog-reveal" style="--accent:{color}"><div class="name">{name}</div>
-        <div class="value" style="color:{color}">{value:,}</div><div class="note">{note}</div>{share}</div>""")
+def metric_card(column, name, value, note, color):
+    column.html(f"""<div class="qlog-metric qlog-reveal"><div class="name">{name}</div>
+        <div class="value" style="color:{color}">{value:,}</div><div class="note">{note}</div></div>""")
 
 
 def prediction_chart(result):
     counts = (result["prediction"].value_counts().rename_axis("class")
               .reset_index(name="packets"))
-    counts["status"] = counts["class"].map(lambda c: "Normal" if c == "normal" else "Flagged")
-    bars = alt.Chart(counts).mark_bar(cornerRadiusEnd=4, height=30).encode(
+    classes = list(counts["class"])
+    palette = [CYAN if c == "normal" else attack_map.CLASS_COLORS.get(c, attack_map.OTHER_COLOR)
+               for c in classes]
+    bars = alt.Chart(counts).mark_bar(cornerRadiusEnd=3, height=28).encode(
         y=alt.Y("class:N", sort=alt.EncodingSortField("packets", order="descending"), title=None),
         x=alt.X("packets:Q", title="Packets", axis=alt.Axis(format="d", tickMinStep=1)),
-        color=alt.Color("status:N", scale=alt.Scale(domain=["Normal", "Flagged"], range=[CYAN, AMBER]),
-                        legend=alt.Legend(title=None, orient="top")),
+        color=alt.Color("class:N", scale=alt.Scale(domain=classes, range=palette), legend=None),
         tooltip=["class", "packets"])
     text = bars.mark_text(align="left", dx=6, color=TEXT, fontSize=15).encode(text="packets:Q")
     return ((bars + text).properties(height=max(510, 52 * len(counts)))
             .configure(background="transparent")
-            .configure_axis(labelColor=TEXT, titleColor=MUTED, gridColor=LINE, domainColor=LINE,
-                            labelFontSize=15, titleFontSize=14, labelFont="monospace")
-            .configure_legend(labelColor=TEXT, labelFontSize=14)
+            .configure_axis(labelColor=MUTED, titleColor=FAINT, gridColor=LINE, domainColor=LINE,
+                            tickColor=LINE, labelFontSize=15, titleFontSize=13, titleFontWeight=400,
+                            labelFont="Cascadia Mono, Consolas, monospace")
             .configure_view(stroke=None))
 
 
 def color_prediction(value):
-    return f"color: {CYAN}" if value == "normal" else f"color: {AMBER}; font-weight: 700"
+    return f"color: {CYAN}" if value == "normal" else f"color: {AMBER}; font-weight: 600"
 
 
 def color_status(value):
-    return f"color: {MUTED}" if value == "clear" else f"color: {AMBER}; font-weight: 700"
+    return f"color: {FAINT}" if value == "clear" else f"color: {AMBER}; font-weight: 600"
+
+
+def attack_map_panel(view):
+    """Animated replay of the flagged packets; the origins are simulated, the counts are real."""
+    flagged = int((view["prediction"] != "normal").sum())
+    with panel("csv_map"):
+        label("Attack map", meta=f"simulated replay of {flagged:,} flagged packets")
+        target = st.session_state.get("map_target", "Baghdad")
+        st.iframe(attack_map.render(view, target, height=440), height=448)
+        note, choose = st.columns([3, 1], vertical_alignment="center")
+        note.html("<div class='qlog-note'>A capture file has no IP addresses, so each route's starting "
+                  "city is simulated. The attack type and the number of routes come from the analysis.</div>")
+        choose.selectbox("Target", list(attack_map.TARGETS), key="map_target")
 
 
 def load_capture():
@@ -499,10 +496,10 @@ def tab_csv_capture():
         st.error(f"The packet classifier could not load: {ML_ERROR}")
         return
     with panel("csv_source"):
-        label("Capture file", meta="CSV · one packet per row")
+        label("Capture file", meta="one packet per row")
         data, name, is_sample = load_capture()
         st.html("<div class='qlog-note'>Required columns: <span class='qlog-mono'>"
-                f"{', '.join(FEATURES)}</span>. Protocol must be TCP, UDP or ICMP.</div>")
+                f"{', '.join(FEATURES)}</span>. Protocol is TCP, UDP or ICMP.</div>")
     if data is None:
         with panel("csv_empty"):
             label("Packet log", meta="no data")
@@ -530,8 +527,8 @@ def tab_csv_capture():
         return
 
     if is_sample:
-        st.html("<span class='qlog-sample'>SYNTHETIC SAMPLE</span> "
-                "<span class='qlog-note'>packets.csv, rule-generated by make_dataset.py, not real traffic</span>")
+        st.html("<span class='qlog-sample'>Synthetic sample</span>"
+                "<span class='qlog-note'>packets.csv, made by make_dataset.py from rules, not real traffic</span>")
     else:
         st.html(f"<span class='qlog-note'>Uploaded file: <span class='qlog-mono'>{html.escape(name)}</span></span>")
 
@@ -545,7 +542,7 @@ def tab_csv_capture():
         step = max(timedelta(seconds=1), timedelta(seconds=round((end - start).total_seconds() / 200)))
         relative = start.year == 1970  # seconds from the start of a capture, not a calendar date
         with panel("csv_time"):
-            label(f"Time range · {time_column}")
+            label("Time range", meta=f"from the {time_column} column")
             chosen = st.slider("Time range", min_value=start, max_value=end, value=(start, end),
                                step=step, format="HH:mm:ss" if relative else "YYYY-MM-DD HH:mm:ss",
                                label_visibility="collapsed")
@@ -554,13 +551,17 @@ def tab_csv_capture():
 
     flagged_mask = view["prediction"] != "normal"
     m1, m2, m3 = st.columns(3)
-    metric_card(m1, "Total packets", len(view), "rows analyzed", TEXT)
-    metric_card(m2, "Normal", int((~flagged_mask).sum()), "predicted normal", CYAN, len(view))
-    metric_card(m3, "Flagged", int(flagged_mask.sum()), "dos, port_scan or brute_force", AMBER, len(view))
+    total, flagged_count = len(view), int(flagged_mask.sum())
+    share = (lambda n: f"{n / total:.1%} of packets") if total else (lambda n: "no packets")
+    metric_card(m1, "Total packets", total, "rows analyzed", TEXT)
+    metric_card(m2, "Normal", total - flagged_count, share(total - flagged_count), CYAN)
+    metric_card(m3, "Flagged", flagged_count, share(flagged_count) + ", dos, port_scan or brute_force", AMBER)
 
     if view.empty:
         st.info("No packets in the selected time range.")
         return
+    attack_map_panel(view)
+
     chart_column, table_column = st.columns([1, 2], gap="medium")
     with chart_column, panel("csv_chart"):
         label("Predictions by class", meta=f"{view['prediction'].nunique()} classes")
@@ -580,7 +581,7 @@ def tab_csv_capture():
         button.download_button("Download predictions (CSV)", result.to_csv(index=False).encode("utf-8"),
                                file_name="qlog_predictions.csv", mime="text/csv",
                                width="stretch")
-        status = table["prediction"].map(lambda c: "clear" if c == "normal" else "FLAGGED")
+        status = table["prediction"].map(lambda c: "clear" if c == "normal" else "flagged")
         ordered = table[["prediction"] + [c for c in table.columns if c != "prediction"]]
         ordered.insert(0, "status", status)
         st.dataframe(ordered.style.map(color_prediction, subset=["prediction"])
@@ -594,16 +595,16 @@ def tab_csv_capture():
 def main():
     setup_page()
     header()
-    message_tab, packet_tab, csv_tab = st.tabs(["MESSAGE LAB", "PACKET CHECK", "CSV CAPTURE"])
+    message_tab, packet_tab, csv_tab = st.tabs(["Message Lab", "Packet Check", "CSV Capture"])
     with message_tab:
         tab_message_lab()
     with packet_tab:
         tab_packet_check()
     with csv_tab:
         tab_csv_capture()
-    st.html(f"<div class='qlog-note' style='margin-top:28px;border-top:1px solid {LINE};padding-top:10px'>"
-            "Demo scope: message encryption and offline packet and CSV analysis. Firewall enforcement, "
-            "live monitoring and OS telemetry are not part of this build.</div>")
+    st.html(f"<div class='qlog-note' style='margin-top:32px;border-top:1px solid {HAIR};padding-top:12px'>"
+            "This build covers message encryption and offline packet and CSV analysis. Firewall "
+            "enforcement, live monitoring and OS telemetry are not part of it.</div>")
 
 
 main()

@@ -3,19 +3,22 @@ base = "dark"
 primaryColor = "#50D5F2"
 backgroundColor = "#0B1220"
 secondaryBackgroundColor = "#131E30"
-textColor = "#E8EEF8"
-borderColor = "#263752"
-dataframeBorderColor = "#263752"
-dataframeHeaderBackgroundColor = "#182640"
+textColor = "#ECF0F6"
+borderColor = "#22304A"
+dataframeBorderColor = "#1E2A3F"
+dataframeHeaderBackgroundColor = "#0F1828"
 showWidgetBorder = true
 baseFontSize = 18
 baseRadius = "8px"
-font = "sans-serif"
-codeFont = "monospace"
+font = "Segoe UI Variable Text, Segoe UI, sans-serif"
+codeFont = "Cascadia Mono, Consolas, monospace"
 violetColor = "#A78BFA"
 orangeColor = "#FFB65C"
 blueColor = "#50D5F2"
-chartCategoricalColors = ["#50D5F2", "#FFB65C", "#A78BFA", "#7DA2C8"]
+chartCategoricalColors = ["#50D5F2", "#FFB65C", "#FF7B6B", "#F28FC6"]
 
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
