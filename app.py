@@ -24,8 +24,9 @@ except Exception as error:  # usually: qiskit is not installed
     CRYPTO_ERROR = f"{type(error).__name__}: {error}"
 
 try:
-    import joblib
-    from packet_ml import FEATURES, MODEL_FILE, PROTOCOLS, analyze_log, predict_packet, train
+    from packet_ml import (FEATURES, MODEL_FILE, PROTOCOLS, analyze_log, load_model,
+                           predict_packet, predict_packet_proba)
+    from make_dataset import DATASET_FILE, make_dataset
     ML_ERROR = None
 except Exception as error:  # usually: scikit-learn or pandas is missing
     ML_ERROR = f"{type(error).__name__}: {error}"
@@ -35,14 +36,19 @@ CYAN, VIOLET, AMBER = "#50D5F2", "#A78BFA", "#FFB65C"
 TEXT, MUTED = "#E8EEF8", "#A9B7CC"
 
 DEMO_MESSAGE = "Hello, QLOG!"
-SAMPLE_FILE = "packets.csv"
 TIME_COLUMNS = ("timestamp", "time", "datetime", "date", "ts")
-PRESETS = {  # values the trained model labels normal and dos (checked in testing)
+PRESETS = {  # one per class; the trained model gives each its own label (checked in testing)
     "Web request": dict(pk_size=900, pk_proto="TCP", pk_src=50000, pk_dst=443,
                         pk_pps=30, pk_dur=1200, pk_syn=False),
-    "Traffic burst": dict(pk_size=60, pk_proto="TCP", pk_src=50000, pk_dst=80,
-                          pk_pps=4000, pk_dur=100, pk_syn=True),
+    "Traffic burst": dict(pk_size=120, pk_proto="TCP", pk_src=50000, pk_dst=80,
+                          pk_pps=4000, pk_dur=1500, pk_syn=True),
+    "Port scan": dict(pk_size=60, pk_proto="TCP", pk_src=50000, pk_dst=3306,
+                      pk_pps=300, pk_dur=5, pk_syn=True),
+    "Brute force": dict(pk_size=200, pk_proto="TCP", pk_src=50000, pk_dst=22,
+                        pk_pps=120, pk_dur=2500, pk_syn=True),
 }
+CLASS_NOTES = {"normal": "ordinary traffic", "dos": "flood of packets to one service",
+               "port_scan": "tiny probes that end at once", "brute_force": "repeated logins"}
 CLASSIFIER_NAMES = {"RandomForestClassifier": "Random Forest",
                     "DecisionTreeClassifier": "Decision Tree"}
 
@@ -51,11 +57,29 @@ CLASSIFIER_NAMES = {"RandomForestClassifier": "Random Forest",
 def setup_page():
     st.set_page_config(page_title="QLOG Network Lab", layout="wide")
     st.html(f"""<style>
-    .block-container {{ padding-top: 3.6rem; padding-bottom: 2rem; max-width: 1600px; }}
+    .stApp {{ background: radial-gradient(1100px 420px at 50% -8%, rgba(80,213,242,.07), transparent 65%), {NAVY}; }}
+    .block-container {{ padding-top: 3.2rem; padding-bottom: 2rem; max-width: 1600px; }}
     h1, h2, h3 {{ letter-spacing: 0; }}
-    /* bordered panels */
+    /* bordered panels with small corner ticks, as on a console */
     div[class*="st-key-panel_"], div[class*="st-key-cipher_"] {{
-        background: {PANEL}; border-radius: 10px; }}
+        background: {PANEL}; border-radius: 8px; position: relative; }}
+    div[class*="st-key-panel_"]::before, div[class*="st-key-cipher_"]::before,
+    div[class*="st-key-panel_"]::after, div[class*="st-key-cipher_"]::after {{
+        content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; opacity: .75; }}
+    div[class*="st-key-panel_"]::before, div[class*="st-key-cipher_"]::before {{
+        top: -1px; left: -1px; border-top: 2px solid {CYAN}; border-left: 2px solid {CYAN}; border-top-left-radius: 8px; }}
+    div[class*="st-key-panel_"]::after, div[class*="st-key-cipher_"]::after {{
+        bottom: -1px; right: -1px; border-bottom: 2px solid {CYAN}; border-right: 2px solid {CYAN}; border-bottom-right-radius: 8px; }}
+    div[class*="st-key-cipher_"]::before, div[class*="st-key-cipher_"]::after {{ border-color: {VIOLET}; }}
+    /* panel title strip: spans the panel's full width, like a console header */
+    .qlog-title {{ display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        margin: -17px -17px 4px; padding: 10px 17px; background: #0F1828;
+        border-bottom: 1px solid {LINE}; border-radius: 8px 8px 0 0;
+        font-size: .82rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: {TEXT}; }}
+    .qlog-title b {{ color: {CYAN}; margin-right: 8px; }}
+    .qlog-title .meta {{ color: {MUTED}; font-weight: 600; letter-spacing: .04em; text-transform: none; }}
+    .qlog-title.violet, .qlog-title.violet b {{ color: {VIOLET}; }}
+    .qlog-title.violet {{ background: rgba(167,139,250,.08); border-bottom-color: rgba(167,139,250,.35); }}
     div[class*="st-key-cipher_"] {{
         border: 1px solid rgba(167,139,250,.6) !important;
         box-shadow: 0 0 0 1px rgba(167,139,250,.18), 0 0 26px rgba(167,139,250,.20); }}
@@ -65,11 +89,15 @@ def setup_page():
     button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primary"] * ,
     button[data-testid="stBaseButton-primaryFormSubmit"], button[data-testid="stBaseButton-primaryFormSubmit"] * {{
         color: {NAVY} !important; font-weight: 700; }}
-    .qlog-head {{ display: flex; justify-content: space-between; align-items: flex-end;
-        gap: 24px; flex-wrap: wrap; border-bottom: 1px solid {LINE}; padding-bottom: 14px; margin-bottom: 6px; }}
-    .qlog-brand {{ font-size: 2.1rem; font-weight: 700; color: {TEXT}; line-height: 1.1; }}
+    .qlog-head {{ display: flex; justify-content: space-between; align-items: center;
+        gap: 24px; flex-wrap: wrap; background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px;
+        padding: 14px 20px; margin-bottom: 4px; }}
+    .qlog-brand {{ font-size: 1.55rem; font-weight: 800; color: {TEXT}; line-height: 1.1;
+        letter-spacing: .06em; text-transform: uppercase; }}
     .qlog-brand span {{ color: {CYAN}; }}
-    .qlog-sub {{ color: {MUTED}; font-size: 1rem; margin-top: 4px; }}
+    .qlog-brand em {{ font-style: normal; color: {LINE}; margin: 0 12px; font-weight: 400; }}
+    .qlog-brand small {{ font-size: 1rem; color: {CYAN}; font-weight: 600; letter-spacing: .1em; opacity: .85; }}
+    .qlog-sub {{ color: {MUTED}; font-size: .95rem; margin-top: 4px; }}
     .qlog-chips {{ display: flex; gap: 10px; flex-wrap: wrap; }}
     .qlog-chip {{ border: 1px solid {LINE}; background: {PANEL}; border-radius: 999px;
         padding: 6px 14px; font-size: .85rem; color: {TEXT}; white-space: nowrap; }}
@@ -99,9 +127,12 @@ def setup_page():
     .qlog-kv {{ margin: 0; padding: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 22px; font-size: 1rem; }}
     .qlog-kv dt {{ color: {MUTED}; }}
     .qlog-kv dd {{ margin: 0; font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; color: {TEXT}; }}
-    .qlog-metric {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 10px; padding: 16px 20px; }}
+    .qlog-metric {{ background: {PANEL}; border: 1px solid {LINE}; border-top: 3px solid var(--accent);
+        border-radius: 8px; padding: 14px 20px 16px; }}
+    .qlog-metric .share {{ margin-top: 10px; height: 6px; background: {NAVY}; border-radius: 3px; overflow: hidden; }}
+    .qlog-metric .share div {{ height: 100%; background: var(--accent); border-radius: 3px; }}
     .qlog-metric .name {{ color: {MUTED}; font-size: .85rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }}
-    .qlog-metric .value {{ font-size: 2.6rem; font-weight: 700; line-height: 1.15;
+    .qlog-metric .value {{ font-size: 3rem; font-weight: 700; line-height: 1.15;
         font-variant-numeric: tabular-nums; }}
     .qlog-metric .note {{ color: {MUTED}; font-size: .9rem; }}
     .qlog-note {{ color: {MUTED}; font-size: .9rem; }}
@@ -110,22 +141,26 @@ def setup_page():
     </style>""")
 
 
-def label(text, step=None, violet=False):
+def label(text, step=None, violet=False, meta=None):
+    """Title strip at the top of a panel (call it first inside the panel)."""
     number = f"<b>{step}</b>" if step else ""
-    st.html(f'<div class="qlog-label{" violet" if violet else ""}">{number}{html.escape(text)}</div>')
+    right = f'<span class="meta">{html.escape(meta)}</span>' if meta else ""
+    st.html(f'<div class="qlog-title{" violet" if violet else ""}"><span>{number}{html.escape(text)}</span>{right}</div>')
 
 
 def panel(key):
     return st.container(border=True, key=f"panel_{key}")
 
 
+def model_version():
+    """Changes whenever model.pkl is rewritten, so cached results are not reused."""
+    return os.path.getmtime(MODEL_FILE) if os.path.exists(MODEL_FILE) else 0.0
+
+
 @st.cache_resource(show_spinner="Training the packet model (first run only)...")
-def classifier_name():
-    """Load the saved model once and name its real type for the UI."""
-    if not os.path.exists(MODEL_FILE):
-        train()
-    model = joblib.load(MODEL_FILE)
-    kind = type(model).__name__
+def classifier_name(version=None):
+    """Load the saved model (training it if missing or stale) and name its real type."""
+    kind = type(load_model()).__name__
     return CLASSIFIER_NAMES.get(kind, kind)
 
 
@@ -137,9 +172,9 @@ def header():
     if ML_ERROR:
         ml = f'<i style="background:{AMBER}"></i>Classifier unavailable'
     else:
-        ml = f'<i style="background:{CYAN}"></i>{classifier_name()} classifier · model.pkl'
+        ml = f'<i style="background:{CYAN}"></i>{classifier_name(model_version())} classifier · model.pkl'
     st.html(f"""<div class="qlog-head">
-      <div><div class="qlog-brand">QLOG <span>Network Lab</span></div>
+      <div><div class="qlog-brand">QLOG <span>Network Lab</span><em>|</em><small>Security demo</small></div>
       <div class="qlog-sub">Quantum one-time pad encryption and ML packet analysis</div></div>
       <div class="qlog-chips"><div class="qlog-chip">{crypto}</div><div class="qlog-chip">{ml}</div></div>
     </div>""")
@@ -201,10 +236,10 @@ def qubit_table(key_hex, limit=12):
 
 
 def tab_message_lab():
-    left, right = st.columns([1, 2.2], gap="large")
+    left, right = st.columns([1, 2.7], gap="large")
     with left:
         with panel("msg_input"):
-            label("Message")
+            label("Message", meta="UTF-8 text")
             st.text_area("Message", key="msg_input", height=110, label_visibility="collapsed",
                          placeholder="Type a message to encrypt")
             st.button("Use demo message", on_click=use_demo_message, width="stretch")
@@ -269,7 +304,27 @@ def tab_message_lab():
 # ---------- Tab 2: PACKET CHECK ----------
 def apply_preset(name):
     st.session_state.update(PRESETS[name])
-    st.session_state.preset_used = name
+
+
+def matching_preset():
+    """The preset whose values are all still in the form, or None once any value is edited."""
+    for name, preset in PRESETS.items():
+        if all(st.session_state.get(key) == value for key, value in preset.items()):
+            return name
+    return None
+
+
+def confidence_rows(proba, chosen):
+    """One bar per class, largest first: how many of the trees voted for it."""
+    rows = []
+    for name, share in sorted(proba.items(), key=lambda item: -item[1]):
+        color = (CYAN if name == "normal" else AMBER) if name == chosen else MUTED
+        rows.append(f"""<div style="display:grid;grid-template-columns:9.5rem 1fr 3.4rem;gap:10px;
+            align-items:center;margin:4px 0"><span class="qlog-mono" style="color:{color}">{html.escape(name)}</span>
+            <div style="background:{NAVY};border:1px solid {LINE};border-radius:4px;height:12px">
+            <div style="width:{share:.0%};height:100%;background:{color};border-radius:3px"></div></div>
+            <span class="qlog-mono" style="text-align:right;color:{color}">{share:.0%}</span></div>""")
+    return "".join(rows)
 
 
 def ensure_packet_defaults():
@@ -291,12 +346,12 @@ def tab_packet_check():
     ensure_packet_defaults()
     left, right = st.columns([1, 1.25], gap="large")
     with left, panel("packet_form"):
-        label("Packet values")
-        p1, p2 = st.columns(2)
-        p1.button("Preset: Web request", on_click=apply_preset, args=("Web request",),
-                  width="stretch")
-        p2.button("Preset: Traffic burst", on_click=apply_preset, args=("Traffic burst",),
-                  width="stretch")
+        label("Packet values", meta="predict_packet() inputs")
+        st.html("<div class='qlog-note' style='margin-bottom:4px'>Start from a preset, one for each "
+                "class, or type your own values.</div>")
+        buttons = st.columns(2) + st.columns(2)
+        for column, name in zip(buttons, PRESETS):
+            column.button(name, on_click=apply_preset, args=(name,), width="stretch")
         with st.form("packet"):
             c1, c2 = st.columns(2)
             c1.number_input("Packet size (bytes)", 0, 65535, key="pk_size")
@@ -314,13 +369,14 @@ def tab_packet_check():
                       syn_flag=int(st.session_state.pk_syn))
         try:
             st.session_state.packet_result = {"label": str(predict_packet(**values)), "values": values,
-                                              "preset": st.session_state.pop("preset_used", None)}
+                                              "proba": predict_packet_proba(**values),
+                                              "preset": matching_preset()}
             st.session_state.pop("packet_error", None)
         except Exception as error:
             st.session_state.packet_error = f"The classifier could not check this packet: {error}"
 
     with right, panel("packet_result"):
-        label("Result")
+        label("Result", meta=f"{classifier_name(model_version())} classifier")
         result = st.session_state.get("packet_result")
         if st.session_state.get("packet_error"):
             st.error(st.session_state.packet_error)
@@ -338,12 +394,19 @@ def tab_packet_check():
                 ("Duration (ms)", "duration_ms"), ("SYN flag", "syn_flag")])
             rows = rows.replace("<dt>SYN flag</dt><dd>1</dd>", "<dt>SYN flag</dt><dd>1 (set)</dd>")
             rows = rows.replace("<dt>SYN flag</dt><dd>0</dd>", "<dt>SYN flag</dt><dd>0 (not set)</dd>")
-            source = f" · preset: {result['preset']}" if result["preset"] else ""
+            source = f" · preset: {result['preset']}" if result["preset"] else " · your own values"
+            note = CLASS_NOTES.get(result["label"], "")
             st.html(f"""<div class="qlog-verdict {kind} qlog-reveal">
                 <div class="tag">{tag}</div>
                 <div class="big qlog-mono">{html.escape(result['label'])}</div>
-                <div class="qlog-note">predict_packet() returned <span class="qlog-mono">"{html.escape(result['label'])}"</span>
-                · {classifier_name()} classifier{html.escape(source)}</div></div>
+                <div class="qlog-note">{html.escape(note)}{' · ' if note else ''}predict_packet() returned
+                <span class="qlog-mono">"{html.escape(result['label'])}"</span>
+                · {classifier_name(model_version())} classifier{html.escape(source)}</div></div>
+                <div class="qlog-reveal" style="margin-top:18px">
+                <div class="qlog-label">Model confidence</div>
+                {confidence_rows(result.get('proba') or {result['label']: 1.0}, result['label'])}
+                <div class="qlog-note" style="margin-top:6px">How strongly the model's trees voted for each
+                class. Packets per second, duration and packet size weigh most.</div></div>
                 <div class="qlog-reveal" style="margin-top:18px">
                 <div class="qlog-label">Submitted packet</div>
                 <div style="margin-bottom:12px">{html.escape(describe(v))}</div>
@@ -352,23 +415,41 @@ def tab_packet_check():
 
 # ---------- Tab 3: CSV CAPTURE ----------
 @st.cache_data(show_spinner="Analyzing packets...")
-def run_analysis(data: bytes):
+def run_analysis(data: bytes, version: float):
+    """version is the model file's time, so a retrained model is never served stale results."""
     return analyze_log(pd.read_csv(io.BytesIO(data)))
+
+
+def parse_times(values):
+    """Dates and times as naive timestamps; plain numbers are read as seconds."""
+    if pd.api.types.is_numeric_dtype(values):  # e.g. Wireshark's relative "Time" in seconds
+        unit = "ms" if values.abs().max() > 1e11 else "s"
+        return pd.to_datetime(values, unit=unit, errors="coerce")
+    parsed = pd.to_datetime(values, errors="coerce", utc=True, format="mixed")
+    return parsed.dt.tz_localize(None)
 
 
 def find_time_column(df):
     """A timestamp column that parses for at least 90% of rows, or None."""
     for column in df.columns:
         if str(column).strip().lower() in TIME_COLUMNS:
-            parsed = pd.to_datetime(df[column], errors="coerce")
+            try:
+                parsed = parse_times(df[column])
+            except (ValueError, TypeError, OverflowError):
+                continue
             if parsed.notna().mean() >= 0.9 and parsed.nunique() > 1:
                 return column, parsed
     return None, None
 
 
-def metric_card(column, name, value, note, color):
-    column.html(f"""<div class="qlog-metric qlog-reveal"><div class="name">{name}</div>
-        <div class="value" style="color:{color}">{value:,}</div><div class="note">{note}</div></div>""")
+def metric_card(column, name, value, note, color, total=None):
+    """A big number; with total, a bar shows its share of all packets."""
+    share = ""
+    if total:
+        share = f'<div class="share"><div style="width:{value / total:.1%}"></div></div>'
+        note = f"{note} · {value / total:.1%}"
+    column.html(f"""<div class="qlog-metric qlog-reveal" style="--accent:{color}"><div class="name">{name}</div>
+        <div class="value" style="color:{color}">{value:,}</div><div class="note">{note}</div>{share}</div>""")
 
 
 def prediction_chart(result):
@@ -377,12 +458,12 @@ def prediction_chart(result):
     counts["status"] = counts["class"].map(lambda c: "Normal" if c == "normal" else "Flagged")
     bars = alt.Chart(counts).mark_bar(cornerRadiusEnd=4, height=30).encode(
         y=alt.Y("class:N", sort=alt.EncodingSortField("packets", order="descending"), title=None),
-        x=alt.X("packets:Q", title="Packets"),
+        x=alt.X("packets:Q", title="Packets", axis=alt.Axis(format="d", tickMinStep=1)),
         color=alt.Color("status:N", scale=alt.Scale(domain=["Normal", "Flagged"], range=[CYAN, AMBER]),
                         legend=alt.Legend(title=None, orient="top")),
         tooltip=["class", "packets"])
     text = bars.mark_text(align="left", dx=6, color=TEXT, fontSize=15).encode(text="packets:Q")
-    return ((bars + text).properties(height=max(160, 52 * len(counts)))
+    return ((bars + text).properties(height=max(510, 52 * len(counts)))
             .configure(background="transparent")
             .configure_axis(labelColor=TEXT, titleColor=MUTED, gridColor=LINE, domainColor=LINE,
                             labelFontSize=15, titleFontSize=14, labelFont="monospace")
@@ -394,16 +475,19 @@ def color_prediction(value):
     return f"color: {CYAN}" if value == "normal" else f"color: {AMBER}; font-weight: 700"
 
 
+def color_status(value):
+    return f"color: {MUTED}" if value == "clear" else f"color: {AMBER}; font-weight: 700"
+
+
 def load_capture():
     """Returns (file bytes, display name, is_sample) or (None, None, None)."""
     source = st.segmented_control("Data source", ["Upload a CSV", "Synthetic sample"],
                                   default="Upload a CSV", key="csv_source")
     if source == "Synthetic sample":
-        if not os.path.exists(SAMPLE_FILE):
-            from make_dataset import make_dataset
-            make_dataset(SAMPLE_FILE)
-        with open(SAMPLE_FILE, "rb") as handle:
-            return handle.read(), SAMPLE_FILE, True
+        if not os.path.exists(DATASET_FILE):
+            make_dataset(DATASET_FILE)
+        with open(DATASET_FILE, "rb") as handle:
+            return handle.read(), os.path.basename(DATASET_FILE), True
     uploaded = st.file_uploader("CSV log file", type="csv", key="csv_file")
     if uploaded is None:
         return None, None, None
@@ -415,12 +499,13 @@ def tab_csv_capture():
         st.error(f"The packet classifier could not load: {ML_ERROR}")
         return
     with panel("csv_source"):
-        label("Capture file")
+        label("Capture file", meta="CSV · one packet per row")
         data, name, is_sample = load_capture()
         st.html("<div class='qlog-note'>Required columns: <span class='qlog-mono'>"
                 f"{', '.join(FEATURES)}</span>. Protocol must be TCP, UDP or ICMP.</div>")
     if data is None:
         with panel("csv_empty"):
+            label("Packet log", meta="no data")
             st.html("<div class='qlog-empty'>No capture loaded. Upload a CSV log or choose "
                     "Synthetic sample to analyze 2,000 rule-generated packets.</div>")
         return
@@ -439,8 +524,8 @@ def tab_csv_capture():
                  f"Found columns: {', '.join(map(str, raw.columns))}.")
         return
     try:
-        result = run_analysis(data)
-    except ValueError as error:
+        result = run_analysis(data, model_version())
+    except Exception as error:  # bad values are ValueError; anything else is still shown, not crashed
         st.error(f"{name} could not be analyzed: {error}")
         return
 
@@ -454,46 +539,55 @@ def tab_csv_capture():
     time_column, parsed = find_time_column(result)
     if time_column is not None:
         start, end = parsed.min().to_pydatetime(), parsed.max().to_pydatetime()
+        if end - start < timedelta(seconds=2):  # the slider moves in whole seconds
+            time_column = None
+    if time_column is not None:
         step = max(timedelta(seconds=1), timedelta(seconds=round((end - start).total_seconds() / 200)))
+        relative = start.year == 1970  # seconds from the start of a capture, not a calendar date
         with panel("csv_time"):
             label(f"Time range · {time_column}")
             chosen = st.slider("Time range", min_value=start, max_value=end, value=(start, end),
-                               step=step, format="YYYY-MM-DD HH:mm:ss", label_visibility="collapsed")
+                               step=step, format="HH:mm:ss" if relative else "YYYY-MM-DD HH:mm:ss",
+                               label_visibility="collapsed")
             view = result[(parsed >= chosen[0]) & (parsed <= chosen[1])]
             st.html(f"<div class='qlog-note'>{len(view):,} of {len(result):,} packets in the selected range.</div>")
 
     flagged_mask = view["prediction"] != "normal"
     m1, m2, m3 = st.columns(3)
     metric_card(m1, "Total packets", len(view), "rows analyzed", TEXT)
-    metric_card(m2, "Normal", int((~flagged_mask).sum()), "predicted normal", CYAN)
-    metric_card(m3, "Flagged", int(flagged_mask.sum()), "predicted dos, port_scan or brute_force", AMBER)
+    metric_card(m2, "Normal", int((~flagged_mask).sum()), "predicted normal", CYAN, len(view))
+    metric_card(m3, "Flagged", int(flagged_mask.sum()), "dos, port_scan or brute_force", AMBER, len(view))
 
     if view.empty:
         st.info("No packets in the selected time range.")
         return
-    with panel("csv_chart"):
-        label("Predictions by class")
+    chart_column, table_column = st.columns([1, 2], gap="medium")
+    with chart_column, panel("csv_chart"):
+        label("Predictions by class", meta=f"{view['prediction'].nunique()} classes")
         st.altair_chart(prediction_chart(view), width="stretch", theme=None)
 
-    with panel("csv_table"):
-        top, button = st.columns([3, 1])
-        with top:
-            label("Packets")
-            choice = st.segmented_control("Show", ["All", "Normal", "Flagged"], default="All",
-                                          key="csv_filter", label_visibility="collapsed")
-        button.download_button("Download predictions (CSV)", result.to_csv(index=False).encode("utf-8"),
-                               file_name="qlog_predictions.csv", mime="text/csv",
-                               width="stretch")
+    with table_column, panel("csv_table"):
+        choice = st.session_state.get("csv_filter") or "All"
         table = view
         if choice == "Normal":
             table = view[~flagged_mask]
         elif choice == "Flagged":
             table = view[flagged_mask]
+        label("Packet log", meta=f"showing {len(table):,} of {len(view):,}")
+        top, button = st.columns([1.4, 1])
+        top.segmented_control("Show", ["All", "Normal", "Flagged"], default="All",
+                              key="csv_filter", label_visibility="collapsed")
+        button.download_button("Download predictions (CSV)", result.to_csv(index=False).encode("utf-8"),
+                               file_name="qlog_predictions.csv", mime="text/csv",
+                               width="stretch")
+        status = table["prediction"].map(lambda c: "clear" if c == "normal" else "FLAGGED")
         ordered = table[["prediction"] + [c for c in table.columns if c != "prediction"]]
-        st.dataframe(ordered.style.map(color_prediction, subset=["prediction"]),
-                     hide_index=True, width="stretch", height=420)
-        st.html(f"<div class='qlog-note'>Showing {len(table):,} packets. The download holds all "
-                f"{len(result):,} rows with their prediction.</div>")
+        ordered.insert(0, "status", status)
+        st.dataframe(ordered.style.map(color_prediction, subset=["prediction"])
+                     .map(color_status, subset=["status"]),
+                     hide_index=True, width="stretch", height=430)
+        st.html(f"<div class='qlog-note'>The download holds all {len(result):,} rows with their "
+                f"prediction (no status column).</div>")
 
 
 # ---------- Main ----------
