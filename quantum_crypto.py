@@ -69,6 +69,9 @@ def _run_on_ibm(circuit, shots):
 
 
 if __name__ == "__main__":  # runs only with: python quantum_crypto.py
+    import sys
+    if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to cp1252, which
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # cannot print the circuit
     print("The circuit (H = Hadamard gate, then measure):")
     print(make_circuit().draw())
 
